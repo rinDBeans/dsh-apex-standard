@@ -48,7 +48,15 @@ DeepSeek V4 系列模型对 agent scaffold（系统提示词、API 可见工具�
 
 ### 4.2 安装预设
 
-从发布归档（zip / tar.gz）解压后，将 `preset/` 目录复制到 dsh 用户预设目录：
+方式一（推荐，直接克隆本仓库）：
+
+```bash
+git clone https://github.com/rinDBeans/dsh-apex-standard.git
+# Windows PowerShell: Copy-Item -Recurse .\dsh-apex-standard\preset "$env:USERPROFILE\.dsh\.agent-presets\apex-standard"
+# Linux / macOS:      cp -r dsh-apex-standard/preset "${DSH_HOME:-$HOME/.dsh}/.agent-presets/apex-standard"
+```
+
+方式二（发布归档）：从 zip / tar.gz 解压后，将 `preset/` 目录复制到 dsh 用户预设目录：
 
 ```powershell
 # Windows PowerShell
