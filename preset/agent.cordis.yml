@@ -1,10 +1,10 @@
-# The `apex-standard` preset: one agent-plane composition for DeepSeek V4 Pro
+# The `miraculous-standard` preset: one agent-plane composition for DeepSeek V4 Pro
 # AND V4 Flash, on both the official API and the opencode-go subscription
 # endpoint (path selection keys on the model id, not the provider).
 #
 # Derived from xiaobright/dsh-anchored-standard's preset/agent.cordis.yml
 # (MIT, see NOTICE). Deltas from upstream:
-#   1. The bootstrap row is `apex-bootstrap` (fork of tool-bootstrap): it adds
+#   1. The bootstrap row is `miraculous-bootstrap` (fork of tool-bootstrap): it adds
 #      model-aware branching — Pro keeps the byte-exact Minimal persona and a
 #      resident post-promotion catalog; Flash gets a god-mode persona and the
 #      full Standard catalog after promotion.
@@ -23,10 +23,24 @@
 # A service row here MUST sit inside a group carrying an `isolate` realm.
 # Without one it publishes into the root realm, where it is process-global.
 
-# ── bootstrap (must stay FIRST) ─────────────────────────────────────────────
+# ── context gate (must stay FIRST) ─────────────────────────────────────────
 
-# This row deliberately sits before every other row: dsh-agent-instructions and
-# dsh-tool-skill inject workspace instructions and the skill catalog into the
+# Unified injection control: while the session is unpromoted, BOTH unified
+# injection paths are closed (runtime contexts blanked, pre-step messages kept
+# only to the claimed batch + user skill gestures). After promotion the gate
+# opens. A compaction boundary re-closes it until the next promotion signal.
+# This protects the first-request anchor from any third-party plugin/hook that
+# dsh-agent-instructions/dsh-tool-skill-style source denylists cannot predict.
+- id: context-gate
+  name: ./context-gate.mjs
+  config:
+    promoteOn: either
+    includeSubagents: true
+    allowKinds: [skill-invocation]
+
+# ── bootstrap (must stay SECOND; context-gate is first) ────────────────────
+# The context-gate row sits before every other row; this bootstrap row is second.
+# dsh-agent-instructions and dsh-tool-skill inject workspace instructions and the skill catalog into the
 # first request via the agent/pre-step waterfall, and waterfall after-next
 # transforms apply in reverse registration order. Registering first (plus the
 # plugin's empty inject list and the listener's `prepend` flag) makes this
@@ -47,12 +61,14 @@
 # package was observed overwriting it via `adapterDefaults.maxTokens` — the
 # schema lever is the reliable default on BOTH the official endpoint and the
 # opencode-go subscription endpoint.
-- id: apex-bootstrap
-  name: ./apex-bootstrap.mjs
+- id: miraculous-bootstrap
+  name: ./miraculous-bootstrap.mjs
   config:
     bootstrapTools: [bash, str_replace_editor]
     promoteOn: either
     suppressedContextSources: [agent-instructions, skill-catalog]
+    # Subagents follow the same bootstrap/anchor phase (community issue #38/#52).
+    includeSubagents: true
     # Post-compaction core work set. Deliberately SMALL (v1.1.0): the local
     # trigger experiments measured `let me` resurfacing at +4 extra tools and
     # fully waking at +8 — and compaction only ever happens in LONG sessions,
@@ -76,7 +92,7 @@
 # Keep this text byte-identical to the Minimal preset. `complete` prevents the
 # Harness identity and per-tool guidance from changing the system prompt, while
 # runtime-context suppression leaves task and repository rules to user messages
-# and explicit file reads. On the Flash path apex-bootstrap replaces ONLY this
+# and explicit file reads. On the Flash path miraculous-bootstrap replaces ONLY this
 # persona section at assemble time; every other section (plan-mode above all)
 # survives.
 - id: persona
@@ -97,6 +113,7 @@
   name: ./instruction-hint.mjs
   config:
     promoteOn: either
+    includeSubagents: true
 
 # On-demand tool discovery (the tool-search pattern): the promoted Pro catalog
 # keeps a minimal resident set; heavier Standard tools (web_search, subagent,
@@ -142,6 +159,7 @@
     - id: terminal-bash
       name: '@deepseek-ai/dsh-terminal-bash'
       config:
+        shellPath: !!js "process.getBuiltinModule?.('node:fs')?.existsSync('/bin/bash') ? '/bin/bash' : 'bash'"
         timeoutMs: 300000
 
     - id: persistent-bash
@@ -347,7 +365,7 @@
       config:
         provider: codex
         toolName: subagent_codex
-        enableRunInBackground: false
+        backgroundMode: one-shot
         maxDepth: provider-managed
 
     - id: tool-subagent-claude-code
@@ -356,7 +374,7 @@
       config:
         provider: claude-code
         toolName: subagent_claude_code
-        enableRunInBackground: false
+        backgroundMode: one-shot
         maxDepth: provider-managed
 
     - id: workflow-worker-thread

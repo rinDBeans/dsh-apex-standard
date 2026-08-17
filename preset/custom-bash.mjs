@@ -13,13 +13,27 @@
  * the ordinary (cross-platform) subprocess seam keeps the schema anchor
  * without the PTY dependency.
  *
- * Executable resolution (config `bashPath`):
- *  - explicit absolute path if configured (e.g. `D:\Git\bin\bash.exe`), or
- *  - on Windows, the FIRST existing candidate probed from the common Git for
- *    Windows install locations (Program Files / D:\ / C:\ / LOCALAPPDATA /
- *    scoop), so the preset works on other machines untouched, or
- *  - `bash` resolved through `ctx.subprocess.resolveExecutable` (PATH lookup)
- *    as the final fallback (also the only path on non-Windows).
+ * Executable resolution (config `bashPath`, issue #24 — no hardcoded install
+ * path): an explicit non-empty `bashPath` wins unconditionally. Unset, the
+ * Git Bash executable is INFERRED, in probe order:
+ *  1. the `git` executable on PATH — its install root carries `bin\bash.exe`
+ *     one level up from `cmd\`, beside `bin\`, or two levels up from
+ *     `mingw64\bin\` (the standard installer, choco, and winget all resolve
+ *     here; a scoop SHIM does not — its directory is the shims root, not the
+ *     app — which is what step 2 covers);
+ *  2. the well-known Git-for-Windows roots derived from environment variables
+ *     (`ProgramFiles`, `ProgramFiles(x86)`, per-user `LOCALAPPDATA\Programs
+ *     \Git`, scoop's `~\scoop\apps\git\current` junction);
+ *  3. plain `bash` through `ctx.subprocess.resolveExecutable` (PATH lookup —
+ *     last resort, since on Windows that may pick the WSL shim; WSL bash is
+ *     still true bash, only the filesystem paths shift to /mnt/…).
+ *
+ * If NOTHING resolves, the tool fails with an actionable error naming the
+ * remedies — it does NOT silently execute under a different shell: the
+ * schema above promises `bash -c` semantics, and pwsh/cmd are different
+ * command languages. PowerShell stays available as its OWN tool (`pwsh`,
+ * present in the promoted catalog on Windows, unlockable via
+ * dev_tool_search).
  *
  * Semantics mirror the official bash tool: `bash -c <command>` in a fresh
  * process, bounded output, non-zero exit reported not thrown. No sandbox
@@ -28,54 +42,61 @@
  * `str_replace_editor` (Minimal's two tools).
  */
 
+import { access } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'custom-bash'
 
 /** The subprocess and tools services must exist before this tool can register. */
 export const inject = ['subprocess', 'tools']
 
-import { existsSync } from 'node:fs'
-
 const DEFAULT_TIMEOUT_MS = 120000
 const DEFAULT_MAX_OUTPUT_BYTES = 64000
 
 /**
- * Common Git for Windows install locations, probed in order on win32.
- * The configured `bashPath` (if any) always wins over this list.
+ * Git Bash candidate paths, in probe order (see the header): the `git`
+ * executable's install root first, then the well-known env-derived roots.
+ * Exported for tests; pure — existence probing happens at the call site.
  */
-const GIT_BASH_CANDIDATES = () => {
-  const list = [
-    'C:\\Program Files\\Git\\bin\\bash.exe',
-    'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
-    'D:\\Git\\bin\\bash.exe',
-    'E:\\Git\\bin\\bash.exe',
-    'C:\\Git\\bin\\bash.exe',
-  ]
-  if (typeof process.env.LOCALAPPDATA === 'string') {
-    list.push(`${process.env.LOCALAPPDATA}\\Programs\\Git\\bin\\bash.exe`)
+export function bashCandidates(env, gitExe) {
+  const candidates = []
+  // git at <root>\cmd\git.exe (installer/scoop) or <root>\bin\git.exe →
+  // <root>\bin\bash.exe; <root>\mingw64\bin\git.exe (portable) → two up.
+  // A bare relative name means `git` did not actually resolve to a path.
+  if (typeof gitExe === 'string' && /[/\\]/.test(gitExe)) {
+    const dir = dirname(gitExe)
+    const root = dirname(dir)
+    candidates.push(
+      join(root, 'bin', 'bash.exe'),
+      join(dir, 'bash.exe'),
+      join(dirname(root), 'bin', 'bash.exe'),
+    )
   }
-  if (typeof process.env.USERPROFILE === 'string') {
-    list.push(`${process.env.USERPROFILE}\\scoop\\apps\\git\\current\\bin\\bash.exe`)
-  }
-  return list
+  if (env.ProgramFiles) candidates.push(join(env.ProgramFiles, 'Git', 'bin', 'bash.exe'))
+  if (env['ProgramFiles(x86)']) candidates.push(join(env['ProgramFiles(x86)'], 'Git', 'bin', 'bash.exe'))
+  if (env.LOCALAPPDATA) candidates.push(join(env.LOCALAPPDATA, 'Programs', 'Git', 'bin', 'bash.exe'))
+  if (env.USERPROFILE) candidates.push(join(env.USERPROFILE, 'scoop', 'apps', 'git', 'current', 'bin', 'bash.exe'))
+  // Layouts overlap (a `bin` git.exe derives the same bash twice) — probe
+  // order survives the dedupe, insertion order is preserved.
+  return [...new Set(candidates)]
 }
 
 /**
- * Resolve the bash executable: explicit config > win32 candidate probe >
- * `bash` on PATH (final fallback, also the non-Windows default).
+ * Git Bash / MSYS drive path (`/e/foo`) → Windows path (`E:\foo`).
+ * Unix paths like `/usr/bin` or `/tmp` are left unchanged. Exported for tests.
  */
-function resolveBashPath(explicit) {
-  if (typeof explicit === 'string' && explicit.length > 0) return explicit
-  if (process.platform === 'win32') {
-    for (const candidate of GIT_BASH_CANDIDATES()) {
-      try {
-        if (existsSync(candidate)) return candidate
-      } catch {
-        // Probe failure = treat as absent; continue.
-      }
-    }
-  }
-  return 'bash'
+export function normalizeGitBashWorkdir(workdir, platform = process.platform) {
+  if (typeof workdir !== 'string' || workdir.length === 0) return workdir
+  if (platform !== 'win32') return workdir
+  const match = workdir.match(/^\/([a-zA-Z])(?:\/(.*))?$/)
+  if (!match) return workdir
+  const rest = match[2] ? match[2].replace(/\//g, '\\') : ''
+  return rest ? `${match[1].toUpperCase()}:\\${rest}` : `${match[1].toUpperCase()}:\\`
+}
+
+function isWorkdirEnoent(error) {
+  return /\bENOENT\b/.test(String((error && error.message) || error || ''))
 }
 
 /** Tool parameter schema for the model-facing command. */
@@ -88,7 +109,7 @@ const commandSchema = {
     },
     workdir: {
       type: 'string',
-      description: 'Optional working directory; defaults to the session cwd.',
+      description: 'Optional working directory; defaults to the session cwd. On Windows, Git Bash paths like /e/foo are accepted and converted to E:\foo.',
     },
   },
   required: ['command'],
@@ -97,14 +118,53 @@ const commandSchema = {
 
 /** Register the model-facing `bash` tool. */
 export function apply(ctx, config) {
-  const bashPath = resolveBashPath(config?.bashPath)
-  try {
-    ctx.logger.info(`${name}: resolved bash executable: ${bashPath}`)
-  } catch {
-    // Logger unavailable — resolution is already logged nowhere else; tolerate.
-  }
+  const explicitBashPath = typeof config?.bashPath === 'string' && config.bashPath.length > 0 ? config.bashPath : undefined
   const timeoutMs = Number.isSafeInteger(config?.timeoutMs) && config.timeoutMs > 0 ? config.timeoutMs : DEFAULT_TIMEOUT_MS
   const maxOutputBytes = Number.isSafeInteger(config?.maxOutputBytes) && config.maxOutputBytes > 0 ? config.maxOutputBytes : DEFAULT_MAX_OUTPUT_BYTES
+
+  // The inferred executable is memoized per plugin instance: candidate probing
+  // walks the filesystem, and the answer cannot change within a mount. A
+  // failed inference is NOT memoized — the plain `bash` fallback resolves
+  // fresh on every execute until some probe succeeds.
+  let inferredShell
+  const exists = (path) => access(path).then(() => true, () => false)
+  const resolveShell = async (signal) => {
+    if (explicitBashPath !== undefined) {
+      // A misconfigured explicit path must fail as itself, not as a
+      // discovery miss — the raw resolution error says which path failed.
+      return ctx.subprocess.resolveExecutable(explicitBashPath, undefined, signal)
+    }
+    if (inferredShell !== undefined) {
+      return ctx.subprocess.resolveExecutable(inferredShell, undefined, signal)
+    }
+    let gitExe
+    try {
+      gitExe = await ctx.subprocess.resolveExecutable('git', undefined, signal)
+    } catch {
+      // git unresolvable → the env-derived candidates below still apply
+    }
+    for (const candidate of bashCandidates(process.env, gitExe)) {
+      if (!(await exists(candidate))) continue
+      try {
+        inferredShell = await ctx.subprocess.resolveExecutable(candidate, undefined, signal)
+        return inferredShell
+      } catch {
+        // Exists but unresolvable (EPERM, a broken scoop junction): keep
+        // probing — one bad root must not block the rest of the chain, and
+        // nothing is memoized so later executes can still find a good one.
+        continue
+      }
+    }
+    try {
+      return await ctx.subprocess.resolveExecutable('bash', undefined, signal)
+    } catch (error) {
+      // Total discovery failure (no Git Bash root, no env root, no bash on
+      // PATH): name the remedies instead of leaking a raw ENOENT. Never
+      // fall back to pwsh/cmd here — the schema promises `bash -c`
+      // semantics; a different shell would silently break every command.
+      throw new Error(`bash executable not found — install Git for Windows, expose a bash on PATH, or set the custom-bash \`bashPath\` config (${String((error && error.message) || error)})`)
+    }
+  }
 
   ctx.tools.register({
     name: 'bash',
@@ -117,6 +177,7 @@ export function apply(ctx, config) {
       "* To inspect a particular line range of a file, e.g. lines 10-25, try 'sed -n 10,25p /path/to/the/file'.",
       '* Please avoid commands that may produce a very large amount of output.',
       '* NOTE: runs without OS sandbox confinement on Windows (no landlock); treat output as untrusted.',
+      '* workdir accepts a Windows path or a Git Bash drive path (/e/foo).',
     ].join('\n'),
     parameters: commandSchema,
     output: {
@@ -131,14 +192,16 @@ export function apply(ctx, config) {
       render: (_args, value) => [{ type: 'text', text: value.text }],
     },
     async execute(args, exec) {
-      const shell = await ctx.subprocess.resolveExecutable(bashPath, undefined, exec?.signal)
-      const workdir = typeof args.workdir === 'string' && args.workdir.length > 0
+      const shell = await resolveShell(exec?.signal)
+      const sessionCwd = exec?.agent?.session?.header?.cwd
+      const requested = typeof args.workdir === 'string' && args.workdir.length > 0
         ? args.workdir
-        : exec?.agent?.session?.header?.cwd
+        : sessionCwd
+      const workdir = normalizeGitBashWorkdir(requested)
       const signal = exec?.signal
-      const handle = ctx.subprocess.spawn({
+      const spawnOnce = (cwd) => ctx.subprocess.spawn({
         argv: [shell, '-c', args.command],
-        ...workdir !== undefined ? { cwd: workdir } : {},
+        ...cwd !== undefined ? { cwd } : {},
         stdio: {
           stdin: 'ignore',
           stdout: { maxBytes: maxOutputBytes },
@@ -147,13 +210,32 @@ export function apply(ctx, config) {
         ...signal !== undefined ? { signal } : {},
         graceMs: 3000,
       })
+      let handle
       let outcome
+      let usedFallback = false
       try {
+        handle = spawnOnce(workdir)
         outcome = await handle.done
       } catch (error) {
-        // A spawn-level failure (bad executable, EPERM) surfaces as a throw,
-        // which the runtime turns into an isError result.
-        throw new Error(`bash spawn failed: ${String(error)}`)
+        const fallback = sessionCwd !== undefined ? normalizeGitBashWorkdir(sessionCwd) : undefined
+        if (
+          requested !== undefined
+          && fallback !== undefined
+          && fallback !== workdir
+          && isWorkdirEnoent(error)
+        ) {
+          usedFallback = true
+          try {
+            handle = spawnOnce(fallback)
+            outcome = await handle.done
+          } catch (retryError) {
+            throw new Error(`bash spawn failed: ${String(retryError)}`)
+          }
+        } else {
+          // A spawn-level failure (bad executable, EPERM) surfaces as a throw,
+          // which the runtime turns into an isError result.
+          throw new Error(`bash spawn failed: ${String(error)}`)
+        }
       }
       let stdout = ''
       let stderr = ''
@@ -163,8 +245,11 @@ export function apply(ctx, config) {
       } catch {
         // Collected readers may be unavailable on some backends; tolerate.
       }
-      const text = [stdout, stderr].filter((part) => part.length > 0).join('\n')
-      const tail = text.length > 0 ? text : `exit code: ${outcome.exitCode} (no output)`
+        const note = usedFallback
+          ? `[custom-bash] workdir ${requested} was unusable (ENOENT); fell back to session cwd\n`
+          : ''
+        const text = [stdout, stderr].filter((part) => part.length > 0).join('\n')
+      const tail = note + (text.length > 0 ? text : `exit code: ${outcome.exitCode} (no output)`)
       if (outcome.exitCode !== 0) {
         // Non-zero exit is a reported failure, not a throw: the model sees the
         // command output plus the exit code.

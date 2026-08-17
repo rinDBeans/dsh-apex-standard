@@ -1,11 +1,11 @@
 /**
- * Installer for the `apex-standard` agent preset.
+ * Installer for the `miraculous-standard` agent preset.
  *
  * This bundle plugin copies the bundled preset
- * (preset/agent.cordis.yml, preset/preset.yml and the six plugin modules)
+ * (preset/agent.cordis.yml, preset/preset.yml and the seven plugin modules)
  * into the user preset root
- * `$DSH_HOME/.agent-presets/apex-standard/` exactly once on boot, so
- * `dsh plugin --profile web add github:rinDBeans/dsh-apex-standard`
+ * `$DSH_HOME/.agent-presets/miraculous-standard/` exactly once on boot, so
+ * `dsh plugin --profile web add github:rinDBeans/dsh-miraculous-standard`
  * also makes the preset selectable in the session preset list.
  *
  * Idempotent and non-destructive:
@@ -14,7 +14,7 @@
  *  - a DIFFERENT target file is left untouched with a one-time-ish warning,
  *    so a locally edited preset is never overwritten.
  * Uninstalling this bundle never deletes the installed preset — delete the
- * `apex-standard` directory under the user preset root manually if you
+ * `miraculous-standard` directory under the user preset root manually if you
  * want it gone.
  */
 
@@ -25,13 +25,14 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Cordis plugin name used by loader diagnostics. */
-export const name = 'apex-standard-installer'
+export const name = 'miraculous-standard-installer'
 
-const PRESET_ID = 'apex-standard'
+const PRESET_ID = 'miraculous-standard'
 const PRESET_FILES = [
   'agent.cordis.yml',
   'preset.yml',
-  'apex-bootstrap.mjs',
+  'context-gate.mjs',
+  'miraculous-bootstrap.mjs',
   'compaction-epoch.mjs',
   'custom-bash.mjs',
   'dev-tool-search.mjs',

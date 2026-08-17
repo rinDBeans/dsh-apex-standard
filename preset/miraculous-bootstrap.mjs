@@ -1,5 +1,5 @@
 /**
- * apex-bootstrap — unified two-stage anchored bootstrap for DeepSeek V4 Pro
+ * miraculous-bootstrap — unified two-stage anchored bootstrap for DeepSeek V4 Pro
  * and V4 Flash, on BOTH the official DeepSeek API and the opencode-go
  * subscription endpoint. Path selection keys on the routed model id
  * (/flash/i), never on the provider — the official-API Flash is covered by
@@ -66,7 +66,7 @@
  *  - Invalid config fails at preset mount, where it is visible and fixable.
  */
 
-export const name = 'apex-bootstrap'
+export const name = 'miraculous-bootstrap'
 
 /**
  * Deliberately NO inject list: the listeners only touch services at event
@@ -91,6 +91,7 @@ const ALLOWED_KEYS = new Set([
   'bootstrapMaxTokens',
   'suppressedContextSources',
   'compactionTools',
+  'residentTools',
   'forcePath',
   'flashGuidance',
   'flashPersona',
@@ -112,7 +113,13 @@ const DEFAULT_SUPPRESSED_SOURCES = ['skill-catalog', 'agent-instructions']
 const DEFAULT_BOOTSTRAP_TOOLS = ['bash', 'str_replace_editor']
 
 /** Discovery tools always resident after promotion (the tool-search pattern). */
-const RESIDENT_DISCOVERY_TOOLS = ['dev_tool_search', 'skill_search', 'skill_load']
+/**
+ * Default post-promotion resident catalog for the Pro path (and for Flash
+ * when `flashPromotedCatalog: resident`). Kept at the community-validated
+ * 5-tool surface by default; operators may extend it with `read`, `grep`,
+ * `edit`, `glob`, etc. via `residentTools`.
+ */
+const DEFAULT_RESIDENT_TOOLS = ['bash', 'str_replace_editor', 'dev_tool_search', 'skill_search', 'skill_load']
 
 /**
  * Default Flash god-mode persona (SheberDavid's WEAK_FLASH, verbatim).
@@ -177,7 +184,7 @@ function applyPersona(sections, personaText) {
   const rest = (sections || []).filter(
     (section) => section.name !== 'persona' && !/persona/i.test(section.name),
   )
-  return [...rest, { name: 'apex-persona', text: personaText, order: 0 }]
+  return [...rest, { name: 'miraculous-persona', text: personaText, order: 0 }]
 }
 
 function stringList(value, field) {
@@ -267,6 +274,9 @@ export function apply(ctx, config) {
   const bootstrapTools = source.bootstrapTools === undefined
     ? [...DEFAULT_BOOTSTRAP_TOOLS]
     : stringList(source.bootstrapTools, 'bootstrapTools')
+  const residentTools = source.residentTools === undefined
+    ? [...DEFAULT_RESIDENT_TOOLS]
+    : stringList(source.residentTools, 'residentTools')
   const promoteEvents = parsePromoteOn(source.promoteOn)
   const bootstrapMaxTokens = optionalPositiveInt(source.bootstrapMaxTokens, 'bootstrapMaxTokens')
   const suppressedSources = sourceList(source.suppressedContextSources, 'suppressedContextSources', DEFAULT_SUPPRESSED_SOURCES)
@@ -278,7 +288,7 @@ export function apply(ctx, config) {
   const flashGuidance = optionalBoolean(source.flashGuidance, 'flashGuidance', true)
   const flashPersona = optionalNonEmptyString(source.flashPersona, 'flashPersona', DEFAULT_FLASH_PERSONA)
   const flashPromotedCatalog = parseFlashPromotedCatalog(source.flashPromotedCatalog)
-  const includeSubagents = optionalBoolean(source.includeSubagents, 'includeSubagents', false)
+  const includeSubagents = optionalBoolean(source.includeSubagents, 'includeSubagents', true)
   const proDisciplineHint = optionalBoolean(source.proDisciplineHint, 'proDisciplineHint', false)
   const proDisciplineHintText = optionalNonEmptyString(source.proDisciplineHintText, 'proDisciplineHintText', DEFAULT_PRO_DISCIPLINE_HINT)
 
@@ -370,7 +380,7 @@ export function apply(ctx, config) {
         // PRO promoted (or Flash in resident mode): minimal resident set —
         // bootstrap pair + discovery tools + explicitly unlocked tools —
         // never a full Standard dump (the post-promotion regression fix).
-        const keep = new Set([...bootstrapTools, ...RESIDENT_DISCOVERY_TOOLS, ...unlockedFor(agent?.session, status.boundary)])
+        const keep = new Set([...residentTools, ...unlockedFor(agent?.session, status.boundary)])
         return keepTools(withSections, keep, false)
       }
       // Controlled phase: the bootstrap pair; after a compaction, plus the
@@ -437,10 +447,10 @@ export function apply(ctx, config) {
         return {
           ...decision,
           messages: [...decision.messages, {
-            id: `apex-discipline-hint-${sid}-${status.boundary}`,
+            id: `miraculous-discipline-hint-${sid}-${status.boundary}`,
             role: 'user',
             content: [{ type: 'text', text: proDisciplineHintText }],
-            source: { kind: 'apex-discipline-hint', form: 'hint' },
+            source: { kind: 'miraculous-discipline-hint', form: 'hint' },
           }],
         }
       }

@@ -1,11 +1,11 @@
 /**
- * Zero-dependency smoke test for apex-bootstrap.mjs.
+ * Zero-dependency smoke test for miraculous-bootstrap.mjs.
  * Mocks the cordis ctx, captures the listeners, and drives phase
  * transitions with synthetic durable session events.
  *
  * Run: node test/smoke.mjs
  */
-import * as plugin from '../preset/apex-bootstrap.mjs'
+import * as plugin from '../preset/miraculous-bootstrap.mjs'
 
 const ALL_TOOLS = [
   'bash', 'str_replace_editor', 'dev_tool_search', 'skill_search', 'skill_load',
@@ -99,10 +99,10 @@ check('post-compaction re-promotion does NOT carry pre-compaction unlocks',
 // ── Pro discipline hint (opt-in enabled in this harness) ───────────────
 const step1 = await preStep({ agent: pro }, async () => ({ kind: 'enter', messages: [{ role: 'user', source: { kind: 'human' } }] }))
 check('pro hint injected once after promotion',
-  step1.messages.filter((m) => m.source?.kind === 'apex-discipline-hint').length, 1)
+  step1.messages.filter((m) => m.source?.kind === 'miraculous-discipline-hint').length, 1)
 const step2 = await preStep({ agent: pro }, async () => ({ kind: 'enter', messages: [{ role: 'user', source: { kind: 'human' } }] }))
 check('pro hint not repeated',
-  step2.messages.filter((m) => m.source?.kind === 'apex-discipline-hint').length, 0)
+  step2.messages.filter((m) => m.source?.kind === 'miraculous-discipline-hint').length, 0)
 check('hint message carries an id (B8 regression guard)',
   typeof step1.messages[1].id === 'string' && step1.messages[1].id.length > 0, true)
 
@@ -137,7 +137,7 @@ check('flash promoted exposes the full catalog',
   names(flashPromoted).length, ALL_TOOLS.length)
 const flashStep = await preStep({ agent: flash }, async () => ({ kind: 'enter', messages: [] }))
 check('flash never gets the pro discipline hint',
-  flashStep.messages.filter((m) => m.source?.kind === 'apex-discipline-hint').length, 0)
+  flashStep.messages.filter((m) => m.source?.kind === 'miraculous-discipline-hint').length, 0)
 
 // ── Fail-soft: missing bootstrap tools degrade to the full catalog ──────
 const degrade = await assemble(null, { agent: makeAgent('deepseek-v4-pro', []) }, async () => ({ tools: [{ name: 'read' }], sections: [] }))
@@ -151,10 +151,10 @@ proEvents.push(compactionEnd(5))
 proEvents.push(toolCall(6, 'bash'))
 const step3 = await preStep({ agent: pro }, async () => ({ kind: 'enter', messages: [] }))
 check('pro discipline hint re-fires once per epoch (post-compaction)',
-  step3.messages.filter((m) => m.source?.kind === 'apex-discipline-hint').length, 1)
+  step3.messages.filter((m) => m.source?.kind === 'miraculous-discipline-hint').length, 1)
 const step4 = await preStep({ agent: pro }, async () => ({ kind: 'enter', messages: [] }))
 check('pro discipline hint not repeated within the same epoch',
-  step4.messages.filter((m) => m.source?.kind === 'apex-discipline-hint').length, 0)
+  step4.messages.filter((m) => m.source?.kind === 'miraculous-discipline-hint').length, 0)
 
 // ── v1.2.0: instruction-hint, per-epoch, WITHOUT any session/event feed ──
 // (This is the rc.6 path: observe() is never called; growth-rescan must
@@ -193,6 +193,44 @@ check('instruction-hint stays silent in the post-compaction controlled phase',
 hintEvents.push(toolCall(3, 'bash'))
 check('instruction-hint re-fires in the new epoch after re-promotion',
   hintCount(await hintStep(hintAgent)), 1)
+
+// ── v2.0.0: unified context-gate ────────────────────────────────────────
+const gatePlugin = await import('../preset/context-gate.mjs')
+const gateListeners = new Map()
+const gateCtx = {
+  on: (event, fn, opts) => {
+    if (!gateListeners.has(event)) gateListeners.set(event, [])
+    gateListeners.get(event).push({ fn, opts })
+  },
+  logger: { warn: () => {}, info: () => {} },
+}
+gatePlugin.apply(gateCtx, { promoteOn: 'either', includeSubagents: true })
+const gateAssemble = gateListeners.get('system-prompt/assemble')[0].fn
+const gatePreStep = gateListeners.get('agent/pre-step')[0].fn
+
+const gateEvents = []
+const gateAgent = makeAgent('deepseek-v4-pro', gateEvents)
+const claimed = [{ role: 'user', id: 'c1', source: { kind: 'human' } }]
+const gateContexts = [{ name: 'third-party', text: 'should be hidden' }]
+
+const gated = await gateAssemble(null, { agent: gateAgent }, async () => ({ tools: [], sections: [], contexts: gateContexts }))
+check('context-gate blanks runtime contexts before promotion', gated.contexts, [])
+
+const gatedStep = await gatePreStep({ agent: gateAgent, messages: claimed }, async () => ({
+  kind: 'enter',
+  messages: [...claimed, { role: 'user', source: { kind: 'unknown-plugin' } }],
+}))
+check('context-gate strips unknown pre-step injection before promotion',
+  gatedStep.messages.map((m) => m.source.kind), ['human'])
+
+gateEvents.push(toolCall(1, 'bash'))
+const openedStep = await gatePreStep({ agent: gateAgent, messages: claimed }, async () => ({
+  kind: 'enter',
+  messages: [...claimed, { role: 'user', source: { kind: 'unknown-plugin' } }],
+}))
+check('context-gate opens after promotion',
+  openedStep.messages.map((m) => m.source.kind).sort(), ['human', 'unknown-plugin'].sort())
+
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`)
 process.exit(failures === 0 ? 0 : 1)

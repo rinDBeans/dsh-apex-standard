@@ -1,7 +1,7 @@
 {
-  "name": "dsh-apex-standard",
-  "version": "1.2.1",
-  "description": "Unified anchored agent preset for DeepSeek V4 Pro/Flash (official API & opencode-go): Minimal-exact two-tool first-request bootstrap, model-aware Pro/Flash paths, epoch-aware catalog management for long-session stability.",
+  "name": "dsh-miraculous-standard",
+  "version": "2.0.0",
+  "description": "Miraculous Standard — unified anchored agent preset for DeepSeek V4 Pro/Flash (official API & opencode-go). Minimal-exact two-tool first-request bootstrap, model-aware Pro/Flash paths, unified context gate, epoch-aware catalog management, rc7-ready shell handling.",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -25,7 +25,7 @@
     "deepseek-harness",
     "agent-preset",
     "preset",
-    "apex-standard",
+    "miraculous-standard",
     "deepseek-v4-pro",
     "deepseek-v4-flash",
     "opencode-go"
